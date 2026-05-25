@@ -1,0 +1,274 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// OEM加盟企業（テナント）
+model Tenant {
+  id                String  @id @default(cuid())
+  name              String
+  legalNumber       String  @unique
+  address           String
+  repName           String
+  phone             String
+  email             String  @unique
+  calendarUrl       String?
+  bankName          String
+  bankBranch        String
+  bankAccountType   String
+  bankAccountNumber String
+  bankAccountName   String
+  taxNumber         String
+  logoUrl           String?
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  users        User[]
+  urlKeys      UrlKey[]
+  applications Application[]
+  invoices     Invoice[]
+  receipts     Receipt[]
+  diagnoses    Diagnosis[]
+  pricePlans   PricePlan[]
+
+  @@map("tenants")
+}
+
+// ユーザー（システム管理者/OEM管理者/OEM担当者）
+model User {
+  id          String   @id @default(cuid())
+  firebaseUid String   @unique
+  email       String   @unique
+  name        String
+  role        UserRole @default(OEM_STAFF)
+  tenantId    String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant       Tenant?       @relation(fields: [tenantId], references: [id])
+  urlKeys      UrlKey[]
+  applications Application[]
+
+  @@map("users")
+}
+
+enum UserRole {
+  SYSTEM_ADMIN
+  OEM_ADMIN
+  OEM_STAFF
+}
+
+// URL発行キー（OEM単位・担当者単位）
+model UrlKey {
+  id        String     @id @default(cuid())
+  tenantId  String
+  userId    String?
+  slug      String     @unique
+  type      UrlKeyType @default(OEM)
+  isActive  Boolean    @default(true)
+  createdAt DateTime   @default(now())
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id])
+  user         User?         @relation(fields: [userId], references: [id])
+  applications Application[]
+
+  @@map("url_keys")
+}
+
+enum UrlKeyType {
+  OEM
+  STAFF
+}
+
+// 顧客企業・申込データ
+model Application {
+  id             String            @id @default(cuid())
+  tenantId       String
+  urlKeyId       String
+  userId         String?
+
+  // 顧客情報
+  companyName    String
+  companyAddress String?
+  repName        String
+  repTitle       String?
+  email          String
+  phone          String
+  employeeCount  Int?
+  industry       String?
+
+  status      ApplicationStatus @default(SUBMITTED)
+  submittedAt DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+  urlKey    UrlKey    @relation(fields: [urlKeyId], references: [id])
+  user      User?     @relation(fields: [userId], references: [id])
+  answers   Answer[]
+  diagnosis Diagnosis?
+  invoice   Invoice?
+  receipt   Receipt?
+
+  @@map("applications")
+}
+
+enum ApplicationStatus {
+  SUBMITTED
+  INVOICE_SENT
+  PAYMENT_CONFIRMED
+  DIAGNOSIS_DRAFT
+  DIAGNOSIS_READY
+  COMPLETED
+}
+
+// 診断カテゴリ
+model DiagnosisCategory {
+  id           String @id @default(cuid())
+  name         String
+  displayOrder Int
+  description  String?
+
+  questions DiagnosisQuestion[]
+
+  @@map("diagnosis_categories")
+}
+
+// 診断質問
+model DiagnosisQuestion {
+  id           String    @id @default(cuid())
+  categoryId   String
+  text         String
+  description  String?
+  inputType    InputType @default(SCALE)
+  options      Json?
+  displayOrder Int
+
+  category DiagnosisCategory @relation(fields: [categoryId], references: [id])
+  answers  Answer[]
+
+  @@map("diagnosis_questions")
+}
+
+enum InputType {
+  SCALE
+  SINGLE
+  MULTIPLE
+  TEXT
+}
+
+// 診断回答
+model Answer {
+  id              String @id @default(cuid())
+  applicationId   String
+  questionId      String
+  scaleValue      Int?
+  textValue       String?
+  selectedOptions Json?
+
+  application Application       @relation(fields: [applicationId], references: [id])
+  question    DiagnosisQuestion @relation(fields: [questionId], references: [id])
+
+  @@unique([applicationId, questionId])
+  @@map("answers")
+}
+
+// 診断書
+model Diagnosis {
+  id            String          @id @default(cuid())
+  applicationId String          @unique
+  tenantId      String
+  scores        Json
+  totalScore    Int?
+  summary       String?
+  issues        Json?
+  proposals     Json?
+  price         Decimal?
+  status        DiagnosisStatus @default(DRAFT)
+  pdfUrl        String?
+  sentUrl       String?
+  editedBy      String?
+  editedAt      DateTime?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  application Application @relation(fields: [applicationId], references: [id])
+  tenant      Tenant      @relation(fields: [tenantId], references: [id])
+
+  @@map("diagnoses")
+}
+
+enum DiagnosisStatus {
+  DRAFT
+  EDITING
+  COMPLETED
+  SENT
+}
+
+// 請求書
+model Invoice {
+  id            String        @id @default(cuid())
+  applicationId String        @unique
+  tenantId      String
+  invoiceNumber String        @unique
+  amount        Decimal
+  taxRate       Decimal       @default(0.10)
+  taxAmount     Decimal
+  totalAmount   Decimal
+  dueDate       DateTime
+  pdfUrl        String?
+  sentAt        DateTime?
+  paidAt        DateTime?
+  status        InvoiceStatus @default(PENDING)
+  createdAt     DateTime      @default(now())
+
+  application Application @relation(fields: [applicationId], references: [id])
+  tenant      Tenant      @relation(fields: [tenantId], references: [id])
+
+  @@map("invoices")
+}
+
+enum InvoiceStatus {
+  PENDING
+  SENT
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+// 領収書
+model Receipt {
+  id            String   @id @default(cuid())
+  applicationId String   @unique
+  tenantId      String
+  receiptNumber String   @unique
+  amount        Decimal
+  paidAt        DateTime
+  pdfUrl        String?
+  sentAt        DateTime?
+  createdAt     DateTime @default(now())
+
+  application Application @relation(fields: [applicationId], references: [id])
+  tenant      Tenant      @relation(fields: [tenantId], references: [id])
+
+  @@map("receipts")
+}
+
+// OEM料金プラン
+model PricePlan {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  price     Decimal
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@map("price_plans")
+}
